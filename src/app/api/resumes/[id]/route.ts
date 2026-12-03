@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { resumes } from "@/db/schema";
+import { requireUser } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await requireUser(req);
     const { id } = await context.params;
     const resumeId = Number(id);
     if (!Number.isInteger(resumeId)) {
@@ -15,12 +18,11 @@ export async function DELETE(
     }
 
     const db = getDb();
-    await db.delete(resumes).where(eq(resumes.id, resumeId));
+    await db
+      .delete(resumes)
+      .where(and(eq(resumes.id, resumeId), eq(resumes.userId, user.id)));
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to delete resume" },
-      { status: 500 }
-    );
+    return handleApiError(err, "Failed to delete resume");
   }
 }

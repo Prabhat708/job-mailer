@@ -62,7 +62,10 @@ export interface SenderProfile {
   name?: string | null;
   phone?: string | null;
   linkedin?: string | null;
+  github?: string | null;
   portfolio?: string | null;
+  reasonForJobChange?: string | null;
+  extraData?: Record<string, unknown> | null;
 }
 
 export interface AIProvider {

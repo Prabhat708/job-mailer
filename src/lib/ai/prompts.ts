@@ -11,10 +11,30 @@ function formatSenderSignOff(profile?: SenderProfile): string {
     profile.name?.trim(),
     profile.phone?.trim() ? `Phone: ${profile.phone.trim()}` : "",
     profile.linkedin?.trim() ? `LinkedIn: ${profile.linkedin.trim()}` : "",
+    profile.github?.trim() ? `GitHub: ${profile.github.trim()}` : "",
     profile.portfolio?.trim() ? `Portfolio: ${profile.portfolio.trim()}` : "",
   ].filter(Boolean);
-  if (lines.length === 0) return "";
-  return `\nStored Sender Sign-Off Details (use these exact details after "Best regards,"):\n${lines.join("\n")}`;
+
+  const contextLines: string[] = [];
+  if (profile.reasonForJobChange?.trim()) {
+    contextLines.push(
+      `Candidate Reason for Job Change: ${profile.reasonForJobChange.trim()}`
+    );
+  }
+  if (profile.extraData && Object.keys(profile.extraData).length > 0) {
+    contextLines.push(
+      `Candidate Extra Background Metadata: ${JSON.stringify(profile.extraData)}`
+    );
+  }
+
+  const signOff =
+    lines.length > 0
+      ? `\nStored Sender Sign-Off Details (use these exact details after "Best regards,"):\n${lines.join("\n")}`
+      : "";
+  const context =
+    contextLines.length > 0 ? `\n${contextLines.join("\n")}` : "";
+
+  return `${signOff}${context}`;
 }
 
 export function parseJsonLoose(raw: string): unknown {

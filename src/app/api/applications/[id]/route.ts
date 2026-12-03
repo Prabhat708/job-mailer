@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { applications, openEvents, threadMessages } from "@/db/schema";
+import { requireUser } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await requireUser(req);
     const { id } = await context.params;
     const appId = Number(id);
     if (!Number.isInteger(appId)) {
@@ -18,7 +21,7 @@ export async function GET(
     const [app] = await db
       .select()
       .from(applications)
-      .where(eq(applications.id, appId))
+      .where(and(eq(applications.id, appId), eq(applications.userId, user.id)))
       .limit(1);
 
     if (!app) {
@@ -39,10 +42,7 @@ export async function GET(
 
     return NextResponse.json({ application: app, openEvents: opens, messages });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to load application" },
-      { status: 500 }
-    );
+    return handleApiError(err, "Failed to load application");
   }
 }
 
@@ -51,6 +51,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await requireUser(req);
     const { id } = await context.params;
     const appId = Number(id);
     if (!Number.isInteger(appId)) {
@@ -68,12 +69,23 @@ export async function PATCH(
         recruiterEmail: body.recruiterEmail,
         selectedResumeId:
           body.selectedResumeId !== undefined
-            ? Number(body.selectedResumeId)
+            ? body.selectedResumeId
+              ? Number(body.selectedResumeId)
+              : null
             : undefined,
+        linkId:
+          body.linkId !== undefined
+            ? body.linkId
+              ? Number(body.linkId)
+              : null
+            : undefined,
+        attachmentMode:
+          body.attachmentMode !== undefined ? body.attachmentMode : undefined,
+        sourceUrl: body.sourceUrl !== undefined ? body.sourceUrl : undefined,
         subject: body.subject,
         body: body.body,
       })
-      .where(eq(applications.id, appId))
+      .where(and(eq(applications.id, appId), eq(applications.userId, user.id)))
       .returning();
 
     if (!updated) {
@@ -82,18 +94,16 @@ export async function PATCH(
 
     return NextResponse.json({ application: updated });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update application" },
-      { status: 500 }
-    );
+    return handleApiError(err, "Failed to update application");
   }
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await requireUser(req);
     const { id } = await context.params;
     const appId = Number(id);
     if (!Number.isInteger(appId)) {
@@ -101,12 +111,11 @@ export async function DELETE(
     }
 
     const db = getDb();
-    await db.delete(applications).where(eq(applications.id, appId));
+    await db
+      .delete(applications)
+      .where(and(eq(applications.id, appId), eq(applications.userId, user.id)));
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to delete application" },
-      { status: 500 }
-    );
+    return handleApiError(err, "Failed to delete application");
   }
 }

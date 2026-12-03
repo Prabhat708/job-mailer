@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { appSettings } from "@/db/schema";
+import { userSettings } from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto";
 import { GeminiProvider } from "./gemini-provider";
 import { OpenAICompatibleProvider } from "./openai-compatible-provider";
@@ -9,7 +9,8 @@ import { AIConfig, AIProvider, AIProviderName } from "./types";
 export * from "./types";
 
 export async function getActiveAIConfig(
-  purpose: "default" | "vision" = "default"
+  purpose: "default" | "vision" = "default",
+  userId?: number
 ): Promise<AIConfig> {
   if (purpose === "vision" && process.env.VISION_AI_PROVIDER) {
     return {
@@ -20,27 +21,29 @@ export async function getActiveAIConfig(
     };
   }
 
-  try {
-    const db = getDb();
-    const [settings] = await db
-      .select()
-      .from(appSettings)
-      .where(eq(appSettings.id, 1))
-      .limit(1);
+  if (userId) {
+    try {
+      const db = getDb();
+      const [settings] = await db
+        .select()
+        .from(userSettings)
+        .where(eq(userSettings.userId, userId))
+        .limit(1);
 
-    if (settings?.activeAiProvider && settings?.activeAiModel) {
-      const apiKey = settings.activeAiApiKeyEnc
-        ? decryptSecret(settings.activeAiApiKeyEnc)
-        : process.env.AI_API_KEY || "";
-      return {
-        provider: settings.activeAiProvider as AIProviderName,
-        model: settings.activeAiModel,
-        apiKey,
-        baseUrl: settings.activeAiBaseUrl || undefined,
-      };
+      if (settings?.activeAiProvider && settings?.activeAiModel) {
+        const apiKey = settings.activeAiApiKeyEnc
+          ? decryptSecret(settings.activeAiApiKeyEnc)
+          : process.env.AI_API_KEY || "";
+        return {
+          provider: settings.activeAiProvider as AIProviderName,
+          model: settings.activeAiModel,
+          apiKey,
+          baseUrl: settings.activeAiBaseUrl || undefined,
+        };
+      }
+    } catch {
+      // Fallback to env vars
     }
-  } catch {
-    // Fallback to env vars if DB is not initialized yet
   }
 
   return {
@@ -65,8 +68,9 @@ export function createAIProvider(config: AIConfig): AIProvider {
 }
 
 export async function getAIProvider(
-  purpose: "default" | "vision" = "default"
+  purpose: "default" | "vision" = "default",
+  userId?: number
 ): Promise<AIProvider> {
-  const config = await getActiveAIConfig(purpose);
+  const config = await getActiveAIConfig(purpose, userId);
   return createAIProvider(config);
 }

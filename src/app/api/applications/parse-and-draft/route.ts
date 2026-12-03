@@ -2,14 +2,20 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { appSettings, applications, resumes } from "@/db/schema";
+import { applications, resumes, savedLinks, userSettings } from "@/db/schema";
 import { getAIProvider } from "@/lib/ai";
+import { requireUser } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
+import { findDuplicateApplication } from "@/lib/limits";
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await requireUser(req);
     const formData = await req.formData();
     const jdText = String(formData.get("jdText") || "").trim();
     const imageFile = formData.get("image") as File | null;
+    const attachmentMode = String(formData.get("attachmentMode") || "pdf");
+    const sourceUrl = String(formData.get("sourceUrl") || "").trim() || null;
 
     if (!jdText && !imageFile) {
       return NextResponse.json(
@@ -26,11 +32,20 @@ export async function POST(req: NextRequest) {
         filename: resumes.filename,
         extractedText: resumes.extractedText,
       })
-      .from(resumes);
+      .from(resumes)
+      .where(eq(resumes.userId, user.id));
 
-    if (allResumes.length === 0) {
+    const userLinks = await db
+      .select()
+      .from(savedLinks)
+      .where(eq(savedLinks.userId, user.id));
+
+    if (allResumes.length === 0 && userLinks.length === 0) {
       return NextResponse.json(
-        { error: "Please upload at least one resume before generating an email." },
+        {
+          error:
+            "Please upload at least one PDF resume or save a resume link before generating an email.",
+        },
         { status: 400 }
       );
     }
@@ -43,7 +58,10 @@ export async function POST(req: NextRequest) {
       mimeType = imageFile.type || "image/png";
     }
 
-    const visionProvider = await getAIProvider(imageBase64 ? "vision" : "default");
+    const visionProvider = await getAIProvider(
+      imageBase64 ? "vision" : "default",
+      user.id
+    );
     const jd = await visionProvider.extractJD({
       text: jdText || undefined,
       imageBase64,
@@ -52,60 +70,91 @@ export async function POST(req: NextRequest) {
 
     const [settings] = await db
       .select()
-      .from(appSettings)
-      .where(eq(appSettings.id, 1))
+      .from(userSettings)
+      .where(eq(userSettings.userId, user.id))
       .limit(1);
 
-    const draftProvider = await getAIProvider("default");
+    const draftProvider = await getAIProvider("default", user.id);
     const rawJdText =
-      jdText || `${jd.role} at ${jd.company}\n${jd.jdSummary}\n${jd.requirements.join("\n")}`;
+      jdText ||
+      `${jd.role} at ${jd.company}\n${jd.jdSummary}\n${jd.requirements.join("\n")}`;
+
+    const resumeCandidates =
+      allResumes.length > 0
+        ? allResumes
+        : userLinks.map((l) => ({
+            id: l.id,
+            label: l.name,
+            filename: l.url,
+            extractedText: l.description || l.url,
+          }));
 
     const draft = await draftProvider.matchResumeAndDraft({
       jd,
       rawJdText,
-      resumes: allResumes,
+      resumes: resumeCandidates,
       senderProfile: settings
         ? {
-            name: settings.senderName,
+            name: settings.senderName || user.name,
             phone: settings.senderPhone,
             linkedin: settings.senderLinkedin,
+            github: settings.senderGithub,
             portfolio: settings.senderPortfolio,
+            reasonForJobChange: settings.reasonForJobChange,
+            extraData: settings.extraData,
           }
-        : undefined,
+        : { name: user.name },
     });
 
     const validResume =
-      allResumes.find((r) => r.id === draft.selectedResumeId) || allResumes[0];
+      allResumes.length > 0
+        ? allResumes.find((r) => r.id === draft.selectedResumeId) ||
+          allResumes[0]
+        : null;
+
+    const defaultLink =
+      userLinks.find((l) => l.isDefault) || userLinks[0] || null;
+
+    const duplicate = jd.recruiterEmail
+      ? await findDuplicateApplication(user.id, jd.recruiterEmail)
+      : null;
 
     const trackingToken = crypto.randomBytes(16).toString("hex");
+    const linkClickToken = crypto.randomBytes(16).toString("hex");
+
     const [created] = await db
       .insert(applications)
       .values({
+        userId: user.id,
         company: jd.company,
         role: jd.role,
         recruiterName: jd.recruiterName,
         recruiterEmail: jd.recruiterEmail || "",
         jdText: rawJdText,
-        selectedResumeId: validResume.id,
+        selectedResumeId: validResume ? validResume.id : null,
+        linkId: defaultLink ? defaultLink.id : null,
+        attachmentMode:
+          validResume && attachmentMode
+            ? attachmentMode
+            : defaultLink
+              ? "link"
+              : "none",
+        sourceUrl,
         matchReason: draft.matchReason,
         subject: draft.subject,
         body: draft.body,
         trackingToken,
+        linkClickToken,
         status: "draft",
         aiProviderUsed: draftProvider.name,
       })
       .returning();
 
-    return NextResponse.json({ application: created, jd }, { status: 201 });
-  } catch (err) {
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to parse JD and generate draft",
-      },
-      { status: 500 }
+      { application: created, jd, duplicateWarning: duplicate },
+      { status: 201 }
     );
+  } catch (err) {
+    return handleApiError(err, "Failed to parse JD and generate draft");
   }
 }

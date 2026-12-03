@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import VisitTracker from "@/components/VisitTracker";
 
 export const metadata: Metadata = {
-  title: "JobMailer AI — Smart Application & Recruiter Tracker",
+  title: {
+    default: "JobMailer AI — Smart Application, MCP & Recruiter Tracker",
+    template: "%s | JobMailer AI",
+  },
   description:
-    "Parse JDs, pick your best resume, send via personal Gmail, track opens & replies, and switch AI providers anytime.",
+    "Parse JDs, match your best resume or tracked link, verify recruiter emails, send paced batches via Gmail or MCP, and track opens & replies with AI.",
 };
 
 export default function RootLayout({
@@ -13,8 +17,18 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="min-h-screen antialiased">{children}</body>
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}`,
+          }}
+        />
+      </head>
+      <body className="min-h-screen antialiased">
+        <VisitTracker />
+        {children}
+      </body>
     </html>
   );
 }

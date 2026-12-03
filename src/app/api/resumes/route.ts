@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { extractText } from "unpdf";
 import { getDb } from "@/db";
 import { resumes } from "@/db/schema";
+import { requireUser } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const user = await requireUser(req);
     const db = getDb();
     const rows = await db
       .select({
@@ -16,19 +19,18 @@ export async function GET() {
         createdAt: resumes.createdAt,
       })
       .from(resumes)
+      .where(eq(resumes.userId, user.id))
       .orderBy(desc(resumes.createdAt));
 
     return NextResponse.json({ resumes: rows });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to load resumes" },
-      { status: 500 }
-    );
+    return handleApiError(err, "Failed to load resumes");
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await requireUser(req);
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
     const label = String(formData.get("label") || "").trim();
@@ -57,6 +59,7 @@ export async function POST(req: NextRequest) {
     const [inserted] = await db
       .insert(resumes)
       .values({
+        userId: user.id,
         label: label || file.name.replace(/\.pdf$/i, ""),
         filename: file.name,
         fileData: base64Data,
@@ -72,9 +75,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ resume: inserted }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to upload resume" },
-      { status: 500 }
-    );
+    return handleApiError(err, "Failed to upload resume");
   }
 }

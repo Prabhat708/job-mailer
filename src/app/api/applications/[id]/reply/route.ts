@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { applications, threadMessages } from "@/db/schema";
 import { sendGmailMessage } from "@/lib/gmail";
+import { requireUser } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await requireUser(req);
     const { id } = await context.params;
     const appId = Number(id);
     if (!Number.isInteger(appId)) {
@@ -27,7 +30,7 @@ export async function POST(
     const [app] = await db
       .select()
       .from(applications)
-      .where(eq(applications.id, appId))
+      .where(and(eq(applications.id, appId), eq(applications.userId, user.id)))
       .limit(1);
 
     if (!app || !app.gmailThreadId) {
@@ -42,6 +45,7 @@ export async function POST(
       : `Re: ${app.subject}`;
 
     const sent = await sendGmailMessage({
+      userId: user.id,
       to: app.recruiterEmail,
       subject: replySubject,
       bodyText: String(bodyText).trim(),
@@ -64,9 +68,6 @@ export async function POST(
 
     return NextResponse.json({ ok: true, gmailMessageId: sent.id });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to send reply" },
-      { status: 500 }
-    );
+    return handleApiError(err, "Failed to send reply");
   }
 }

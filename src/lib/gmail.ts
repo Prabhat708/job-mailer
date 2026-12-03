@@ -1,15 +1,25 @@
 import { google, gmail_v1 } from "googleapis";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { appSettings } from "@/db/schema";
+import { userSettings } from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto";
 
-const GMAIL_SCOPES = [
+export const FULL_GMAIL_SCOPES = [
+  "openid",
+  "email",
+  "profile",
   "https://www.googleapis.com/auth/gmail.send",
   "https://www.googleapis.com/auth/gmail.readonly",
 ];
 
-export function getOAuth2Client() {
+export const SEND_ONLY_GMAIL_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/gmail.send",
+];
+
+export function getOAuth2Client(redirectUri?: string) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const baseUrl = (process.env.APP_BASE_URL || "http://localhost:3000").replace(
@@ -26,20 +36,28 @@ export function getOAuth2Client() {
   return new google.auth.OAuth2(
     clientId,
     clientSecret,
-    `${baseUrl}/api/auth/google/callback`
+    redirectUri || `${baseUrl}/api/auth/google/callback`
   );
 }
 
-export function getGoogleAuthUrl(): string {
-  const oauth2Client = getOAuth2Client();
+export function getGoogleAuthUrl(
+  mode: "full" | "send_only" = "full",
+  state?: string,
+  origin?: string
+): string {
+  const redirectUri = origin
+    ? `${origin.replace(/\/$/, "")}/api/auth/google/callback`
+    : undefined;
+  const oauth2Client = getOAuth2Client(redirectUri);
   return oauth2Client.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
-    scope: GMAIL_SCOPES,
+    scope: mode === "send_only" ? SEND_ONLY_GMAIL_SCOPES : FULL_GMAIL_SCOPES,
+    state,
   });
 }
 
-export async function getAuthenticatedGmail(): Promise<{
+export async function getAuthenticatedGmail(userId: number): Promise<{
   gmail: gmail_v1.Gmail;
   userEmail: string;
   senderName: string;
@@ -47,8 +65,8 @@ export async function getAuthenticatedGmail(): Promise<{
   const db = getDb();
   const [settings] = await db
     .select()
-    .from(appSettings)
-    .where(eq(appSettings.id, 1))
+    .from(userSettings)
+    .where(eq(userSettings.userId, userId))
     .limit(1);
 
   if (!settings?.gmailRefreshTokenEnc) {
@@ -90,10 +108,12 @@ function encodeBase64Url(str: string): string {
 }
 
 export async function sendGmailMessage(params: {
+  userId: number;
   to: string;
   subject: string;
   bodyText: string;
   trackingPixelUrl?: string;
+  trackedLink?: { url: string; label?: string };
   attachment?: {
     filename: string;
     base64Data: string;
@@ -102,17 +122,28 @@ export async function sendGmailMessage(params: {
   threadId?: string;
   inReplyToMessageId?: string;
 }): Promise<{ id: string; threadId: string }> {
-  const { gmail, userEmail, senderName } = await getAuthenticatedGmail();
+  const { gmail, userEmail, senderName } = await getAuthenticatedGmail(
+    params.userId
+  );
 
   const mixedBoundary = `mixed_${Date.now()}_${Math.random().toString(36).slice(2)}`;
   const altBoundary = `alt_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
+  const plainBody = params.trackedLink
+    ? `${params.bodyText.trimEnd()}\n\n${params.trackedLink.label || "Resume"}: ${params.trackedLink.url}`
+    : params.bodyText;
+
+  const linkHtml = params.trackedLink
+    ? `<p style="margin-top:16px;"><strong>${escapeHtml(params.trackedLink.label || "Resume")}:</strong> <a href="${params.trackedLink.url}">${params.trackedLink.url}</a></p>`
+    : "";
+
   const pixelHtml = params.trackingPixelUrl
     ? `<img src="${params.trackingPixelUrl}" width="1" height="1" alt="" style="display:none;" />`
     : "";
+
   const htmlBody = `<div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #111;">${escapeHtml(
     params.bodyText
-  )}${pixelHtml}</div>`;
+  )}${linkHtml}${pixelHtml}</div>`;
 
   const fromHeader = senderName
     ? `From: =?UTF-8?B?${Buffer.from(senderName, "utf8").toString("base64")}?= <${userEmail}>`
@@ -137,7 +168,7 @@ export async function sendGmailMessage(params: {
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    Buffer.from(params.bodyText, "utf8").toString("base64"),
+    Buffer.from(plainBody, "utf8").toString("base64"),
     "",
     `--${altBoundary}`,
     "Content-Type: text/html; charset=UTF-8",
@@ -237,9 +268,10 @@ export interface ParsedGmailMessage {
 }
 
 export async function fetchThreadMessages(
+  userId: number,
   threadId: string
 ): Promise<ParsedGmailMessage[]> {
-  const { gmail, userEmail, senderName } = await getAuthenticatedGmail();
+  const { gmail, userEmail } = await getAuthenticatedGmail(userId);
   const thread = await gmail.users.threads.get({
     userId: "me",
     id: threadId,
