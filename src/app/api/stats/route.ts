@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   applications,
@@ -128,7 +128,9 @@ export async function GET(req: NextRequest) {
     const [queuedRow] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(emailJobs)
-      .where(eq(emailJobs.userId, user.id));
+      .where(
+        and(eq(emailJobs.userId, user.id), eq(emailJobs.status, "pending"))
+      );
 
     return NextResponse.json({
       email: user.email,
