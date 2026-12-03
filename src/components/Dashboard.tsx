@@ -829,11 +829,6 @@ export default function Dashboard() {
             <span className="font-semibold tracking-tight truncate">
               JobMailer AI
             </span>
-            {stats && (
-              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent)]">
-                {stats.plan === "pro" ? "Pro" : "Free"}
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -864,19 +859,11 @@ export default function Dashboard() {
               value={stats.total_sent.toLocaleString()}
               note={`${stats.companies} ${stats.companies === 1 ? "company" : "companies"} reached`}
             />
-            {stats.plan === "pro" ? (
-              <StatTile
-                label="Today's quota"
-                value={stats.sent_last_24h.toLocaleString()}
-                note="Pro plan — Unlimited (Gmail limits apply)"
-              />
-            ) : (
-              <Meter
-                label="Today's quota"
-                used={stats.sent_last_24h}
-                total={stats.daily_limit ?? 80}
-              />
-            )}
+            <Meter
+              label="Today's Gmail quota"
+              used={stats.sent_last_24h}
+              total={stats.daily_limit ?? 80}
+            />
             <StatTile
               label="Opens & link clicks"
               value={stats.total_opens.toLocaleString()}
@@ -885,12 +872,10 @@ export default function Dashboard() {
             <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)] flex flex-col justify-between">
               <div>
                 <p className="text-xs font-medium text-[var(--text-secondary)]">
-                  {stats.plan === "pro" ? "Queue status" : "Free allowance"}
+                  Remaining today
                 </p>
                 <p className="mt-2 text-2xl sm:text-3xl font-semibold tracking-tight">
-                  {stats.plan === "pro"
-                    ? `${stats.queued_jobs} queued`
-                    : `${stats.free_remaining ?? 0} / ${stats.free_email_limit}`}
+                  {`${stats.remaining_today ?? stats.daily_limit ?? 80} / ${stats.daily_limit ?? 80}`}
                 </p>
               </div>
               {stats.queued_jobs > 0 ? (
@@ -903,11 +888,13 @@ export default function Dashboard() {
                     size={12}
                     className={processingQueue ? "animate-spin" : ""}
                   />
-                  {processingQueue ? "Processing..." : "Process due queue now"}
+                  {processingQueue
+                    ? "Processing..."
+                    : `Process ${stats.queued_jobs} queued`}
                 </button>
               ) : (
                 <p className="mt-1.5 text-xs text-[var(--text-muted)]">
-                  {stats.plan === "pro" ? "No pending jobs" : "Successful sends left on Free"}
+                  Free up to daily Gmail limit
                 </p>
               )}
             </div>

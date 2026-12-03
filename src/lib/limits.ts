@@ -6,7 +6,6 @@ export const LIMITS = {
   perDay: Number(process.env.DAILY_EMAIL_LIMIT || 80),
   perBatch: 25,
   defaultDelaySeconds: Number(process.env.EMAIL_DELAY_SECONDS || 5),
-  freeEmails: Number(process.env.FREE_EMAIL_LIMIT || 5),
 };
 
 export interface QuotaStatus {
@@ -16,9 +15,9 @@ export interface QuotaStatus {
   totalSent: number;
   totalFailed: number;
   sentLast24h: number;
-  dailyLimit: number | null;
-  remainingToday: number | null;
-  freeLimit: number;
+  dailyLimit: number;
+  remainingToday: number;
+  freeLimit: number | null;
   freeRemaining: number | null;
 }
 
@@ -38,68 +37,33 @@ export async function checkUserQuota(user: UserRow): Promise<QuotaStatus> {
   const totalSent = counts?.totalSent ?? 0;
   const totalFailed = counts?.totalFailed ?? 0;
   const sentLast24h = counts?.sentLast24h ?? 0;
+  const dailyLimit = user.dailyLimit || LIMITS.perDay;
+  const remainingToday = Math.max(0, dailyLimit - sentLast24h);
 
-  const isPro =
-    user.plan === "pro" &&
-    (!user.subscriptionEndsAt || user.subscriptionEndsAt > new Date());
-
-  if (!isPro) {
-    const freeRemaining = Math.max(0, LIMITS.freeEmails - totalSent);
-    const dailyLimit = user.dailyLimit || LIMITS.perDay;
-    const remainingToday = Math.max(0, dailyLimit - sentLast24h);
-
-    if (freeRemaining <= 0) {
-      return {
-        allowed: false,
-        reason: `Free plan limit of ${LIMITS.freeEmails} successful emails reached. Upgrade to Pro to continue sending.`,
-        plan: "free",
-        totalSent,
-        totalFailed,
-        sentLast24h,
-        dailyLimit,
-        remainingToday,
-        freeLimit: LIMITS.freeEmails,
-        freeRemaining: 0,
-      };
-    }
-
-    if (remainingToday <= 0) {
-      return {
-        allowed: false,
-        reason: `Daily limit of ${dailyLimit} emails in 24 hours reached.`,
-        plan: "free",
-        totalSent,
-        totalFailed,
-        sentLast24h,
-        dailyLimit,
-        remainingToday: 0,
-        freeLimit: LIMITS.freeEmails,
-        freeRemaining,
-      };
-    }
-
+  if (remainingToday <= 0) {
     return {
-      allowed: true,
+      allowed: false,
+      reason: `Daily limit of ${dailyLimit} emails in 24 hours reached to protect your Gmail quota.`,
       plan: "free",
       totalSent,
       totalFailed,
       sentLast24h,
       dailyLimit,
-      remainingToday,
-      freeLimit: LIMITS.freeEmails,
-      freeRemaining,
+      remainingToday: 0,
+      freeLimit: null,
+      freeRemaining: null,
     };
   }
 
   return {
     allowed: true,
-    plan: "pro",
+    plan: "free",
     totalSent,
     totalFailed,
     sentLast24h,
-    dailyLimit: null,
-    remainingToday: null,
-    freeLimit: LIMITS.freeEmails,
+    dailyLimit,
+    remainingToday,
+    freeLimit: null,
     freeRemaining: null,
   };
 }
