@@ -535,6 +535,30 @@ export default function Dashboard() {
     }
   }
 
+  async function handleDeleteApplication(id: number) {
+    const res = await fetch(`/api/applications/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setSelectedBatchIds((prev) => prev.filter((x) => x !== id));
+      if (selectedApp?.id === id) setSelectedApp(null);
+      await loadAll();
+    }
+  }
+
+  async function handleBulkDeleteDrafts() {
+    if (selectedBatchIds.length === 0) return;
+    await Promise.all(
+      selectedBatchIds.map((id) =>
+        fetch(`/api/applications/${id}`, { method: "DELETE" })
+      )
+    );
+    setSelectedBatchIds([]);
+    setBanner({
+      type: "success",
+      text: "Selected draft(s) removed.",
+    });
+    await loadAll();
+  }
+
   async function handleBatchQueue() {
     if (selectedBatchIds.length === 0) return;
     setBatching(true);
@@ -991,11 +1015,11 @@ export default function Dashboard() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                    Source URL (Optional)
+                    Job URL (Auto-fetch JD, Optional)
                   </label>
                   <input
                     type="url"
-                    placeholder="https://linkedin.com/jobs/..."
+                    placeholder="https://company.com/careers/..."
                     value={sourceUrl}
                     onChange={(e) => setSourceUrl(e.target.value)}
                     className="w-full rounded-lg border border-[var(--border)] bg-[var(--plane)] px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
@@ -1277,16 +1301,25 @@ export default function Dashboard() {
 
               <div className="flex flex-wrap items-center gap-2">
                 {selectedBatchIds.length > 0 && (
-                  <button
-                    onClick={handleBatchQueue}
-                    disabled={batching}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                  >
-                    <Send size={13} />
-                    {batching
-                      ? "Queueing..."
-                      : `Queue Batch (${selectedBatchIds.length})`}
-                  </button>
+                  <>
+                    <button
+                      onClick={handleBatchQueue}
+                      disabled={batching}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                    >
+                      <Send size={13} />
+                      {batching
+                        ? "Queueing..."
+                        : `Queue Batch (${selectedBatchIds.length})`}
+                    </button>
+                    <button
+                      onClick={handleBulkDeleteDrafts}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--critical)]/40 bg-[var(--surface)] text-[var(--critical)] text-xs font-medium hover:bg-[var(--surface-2)]"
+                    >
+                      <Trash2 size={13} />
+                      Delete ({selectedBatchIds.length})
+                    </button>
+                  </>
                 )}
                 <button
                   onClick={handleSyncReplies}
@@ -1327,19 +1360,31 @@ export default function Dashboard() {
                       </span>
                     </div>
                     {app.status === "draft" && (
-                      <input
-                        type="checkbox"
-                        checked={selectedBatchIds.includes(app.id)}
+                      <div
+                        className="flex items-center gap-2"
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => {
-                          setSelectedBatchIds((prev) =>
-                            e.target.checked
-                              ? [...prev, app.id]
-                              : prev.filter((x) => x !== app.id)
-                          );
-                        }}
-                        aria-label={`Select ${app.company} for batch`}
-                      />
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteApplication(app.id)}
+                          className="p-1 text-[var(--text-muted)] hover:text-[var(--critical)]"
+                          aria-label={`Delete draft ${app.company}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                        <input
+                          type="checkbox"
+                          checked={selectedBatchIds.includes(app.id)}
+                          onChange={(e) => {
+                            setSelectedBatchIds((prev) =>
+                              e.target.checked
+                                ? [...prev, app.id]
+                                : prev.filter((x) => x !== app.id)
+                            );
+                          }}
+                          aria-label={`Select ${app.company} for batch`}
+                        />
+                      </div>
                     )}
                   </div>
                 </li>
@@ -1358,6 +1403,7 @@ export default function Dashboard() {
                     <th className="px-4 py-3 text-left font-semibold">Signal</th>
                     <th className="px-4 py-3 text-right font-semibold">Opens</th>
                     <th className="px-4 py-3 text-right font-semibold">Replies</th>
+                    <th className="px-3 py-3 text-right font-semibold w-10"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1410,12 +1456,28 @@ export default function Dashboard() {
                       <td className="px-4 py-3 text-right tabular text-xs">
                         {app.replyCount}
                       </td>
+                      <td
+                        className="px-3 py-3 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {app.status === "draft" && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteApplication(app.id)}
+                            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--critical)] hover:bg-[var(--surface-2)] transition-colors"
+                            title="Delete draft"
+                            aria-label={`Delete draft ${app.company}`}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   {filteredApps.length === 0 && (
                     <tr>
                       <td
-                        colSpan={7}
+                        colSpan={8}
                         className="px-4 py-10 text-center text-sm text-[var(--text-muted)]"
                       >
                         No applications match this filter yet.

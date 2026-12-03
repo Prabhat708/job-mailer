@@ -8,20 +8,80 @@ import { requireUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-error";
 import { findDuplicateApplication } from "@/lib/limits";
 
+async function fetchJobPageText(url: string): Promise<string> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Job URL must start with http:// or https://");
+  }
+
+  const res = await fetch(parsed.toString(), {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+    },
+    redirect: "follow",
+    signal: AbortSignal.timeout(9000),
+  });
+
+  if (!res.ok) {
+    throw new Error(
+      `Could not fetch job URL (HTTP ${res.status}). Paste the JD text or upload a screenshot instead.`
+    );
+  }
+
+  const html = await res.text();
+  const text = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (text.length < 80) {
+    throw new Error(
+      "This job page returned very little readable text (it may require login or block bots). Please paste the JD text or upload a screenshot."
+    );
+  }
+
+  return text.slice(0, 8000);
+}
+
 export async function POST(req: NextRequest) {
   try {
     const user = await requireUser(req);
     const formData = await req.formData();
-    const jdText = String(formData.get("jdText") || "").trim();
+    let jdText = String(formData.get("jdText") || "").trim();
     const imageFile = formData.get("image") as File | null;
     const attachmentMode = String(formData.get("attachmentMode") || "pdf");
     const sourceUrl = String(formData.get("sourceUrl") || "").trim() || null;
 
-    if (!jdText && !imageFile) {
+    if (!jdText && !imageFile && !sourceUrl) {
       return NextResponse.json(
-        { error: "Provide a JD text or upload a JD screenshot." },
+        { error: "Provide JD text, a job URL, or upload a JD screenshot." },
         { status: 400 }
       );
+    }
+
+    if (sourceUrl && !jdText && !imageFile) {
+      try {
+        jdText = await fetchJobPageText(sourceUrl);
+      } catch (err) {
+        return NextResponse.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : "Could not read job URL. Please paste the JD text or upload a screenshot.",
+          },
+          { status: 400 }
+        );
+      }
     }
 
     const db = getDb();
