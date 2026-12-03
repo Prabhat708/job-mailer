@@ -7,11 +7,20 @@ import { encryptSecret } from "@/lib/crypto";
 import { getOAuth2Client } from "@/lib/gmail";
 import { setSessionCookie } from "@/lib/auth";
 
+function getRequestOrigin(req: NextRequest): string {
+  const fwdHost = req.headers.get("x-forwarded-host");
+  const fwdProto = req.headers.get("x-forwarded-proto") || "https";
+  if (fwdHost) {
+    return `${fwdProto}://${fwdHost.split(",")[0].trim()}`;
+  }
+  return req.nextUrl.origin;
+}
+
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const stateParam = req.nextUrl.searchParams.get("state");
   const baseUrl = (
-    req.nextUrl.origin ||
+    getRequestOrigin(req) ||
     process.env.APP_BASE_URL ||
     "http://localhost:3000"
   ).replace(/\/$/, "");
