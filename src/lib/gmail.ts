@@ -267,6 +267,23 @@ export interface ParsedGmailMessage {
   isFromMe: boolean;
 }
 
+export async function listRecentIncomingThreadIds(
+  userId: number,
+  days = 30
+): Promise<Set<string>> {
+  const { gmail } = await getAuthenticatedGmail(userId);
+  const res = await gmail.users.messages.list({
+    userId: "me",
+    q: `-from:me newer_than:${days}d`,
+    maxResults: 200,
+  });
+  const ids = new Set<string>();
+  for (const m of res.data.messages || []) {
+    if (m.threadId) ids.add(m.threadId);
+  }
+  return ids;
+}
+
 export async function fetchThreadMessages(
   userId: number,
   threadId: string

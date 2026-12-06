@@ -6,7 +6,11 @@ import {
   threadMessages,
   userSettings,
 } from "@/db/schema";
-import { fetchThreadMessages, ParsedGmailMessage } from "@/lib/gmail";
+import {
+  fetchThreadMessages,
+  listRecentIncomingThreadIds,
+  ParsedGmailMessage,
+} from "@/lib/gmail";
 import { getAIProvider } from "@/lib/ai";
 
 function isBounceMessage(msg: ParsedGmailMessage): boolean {
@@ -41,11 +45,32 @@ export async function syncRepliesForUser(userId: number) {
     );
 
   let newRepliesCount = 0;
+  let rateLimited = false;
 
-  for (const app of activeApps) {
+  // 1 cheap messages.list call (5 quota units) finds which threads actually
+  // received incoming mail/bounces in the last 30 days instead of fetching every thread.
+  const incomingThreadIds = await listRecentIncomingThreadIds(userId, 30);
+  const threadsToSync = activeApps.filter(
+    (app) => app.gmailThreadId && incomingThreadIds.has(app.gmailThreadId)
+  );
+
+  for (const app of threadsToSync) {
     if (!app.gmailThreadId) continue;
 
-    const gmailMessages = await fetchThreadMessages(userId, app.gmailThreadId);
+    let gmailMessages: ParsedGmailMessage[];
+    try {
+      gmailMessages = await fetchThreadMessages(userId, app.gmailThreadId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (/quota|rateLimitExceeded|429/i.test(msg)) {
+        rateLimited = true;
+        break;
+      }
+      throw err;
+    }
+
+    // Small pause between thread fetches to stay well below per-minute burst limits
+    await new Promise((r) => setTimeout(r, 150));
     const existingRows = await db
       .select({ gmailMessageId: threadMessages.gmailMessageId })
       .from(threadMessages)
@@ -168,5 +193,9 @@ export async function syncRepliesForUser(userId: number) {
     }
   }
 
-  return { syncedApplications: activeApps.length, newRepliesCount };
+  return {
+    syncedApplications: threadsToSync.length,
+    newRepliesCount,
+    rateLimited,
+  };
 }
