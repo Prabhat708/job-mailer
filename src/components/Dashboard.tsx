@@ -97,6 +97,7 @@ interface ApplicationDetail {
   subject: string;
   body: string;
   status: string;
+  sendError?: string | null;
   aiProviderUsed: string | null;
 }
 
@@ -240,6 +241,7 @@ export default function Dashboard() {
   const [selectedBatchIds, setSelectedBatchIds] = useState<number[]>([]);
   const [batching, setBatching] = useState(false);
   const [processingQueue, setProcessingQueue] = useState(false);
+  const [retryingId, setRetryingId] = useState<number | null>(null);
   const [selectedApp, setSelectedApp] = useState<ApplicationDetail | null>(null);
   const [openEvents, setOpenEvents] = useState<OpenEventItem[]>([]);
   const [messages, setMessages] = useState<ThreadMessageItem[]>([]);
@@ -554,9 +556,38 @@ export default function Dashboard() {
     setSelectedBatchIds([]);
     setBanner({
       type: "success",
-      text: "Selected draft(s) removed.",
+      text: "Selected item(s) removed.",
     });
     await loadAll();
+  }
+
+  async function handleRetryApplication(id: number) {
+    setRetryingId(id);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/applications/${id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allowDuplicate: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Resend failed");
+      setBanner({
+        type: "success",
+        text: `Resent to ${data.application.recruiterEmail}!`,
+      });
+      if (selectedApp?.id === id) {
+        setSelectedApp(data.application);
+      }
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Resend failed",
+      });
+    } finally {
+      setRetryingId(null);
+    }
   }
 
   async function handleBatchQueue() {
@@ -1359,31 +1390,55 @@ export default function Dashboard() {
                         {app.openCount} opens · {app.replyCount} replies
                       </span>
                     </div>
-                    {app.status === "draft" && (
+                    {(app.status === "draft" ||
+                      app.status === "failed" ||
+                      app.status === "bounced") && (
                       <div
                         className="flex items-center gap-2"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {(app.status === "failed" ||
+                          app.status === "bounced") && (
+                          <button
+                            type="button"
+                            disabled={retryingId === app.id}
+                            onClick={() => handleRetryApplication(app.id)}
+                            className="p-1 text-[var(--accent)] hover:opacity-80 disabled:opacity-40"
+                            title="Resend email"
+                            aria-label={`Resend ${app.company}`}
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={
+                                retryingId === app.id ? "animate-spin" : ""
+                              }
+                            />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleDeleteApplication(app.id)}
                           className="p-1 text-[var(--text-muted)] hover:text-[var(--critical)]"
-                          aria-label={`Delete draft ${app.company}`}
+                          title="Delete"
+                          aria-label={`Delete ${app.company}`}
                         >
                           <Trash2 size={13} />
                         </button>
-                        <input
-                          type="checkbox"
-                          checked={selectedBatchIds.includes(app.id)}
-                          onChange={(e) => {
-                            setSelectedBatchIds((prev) =>
-                              e.target.checked
-                                ? [...prev, app.id]
-                                : prev.filter((x) => x !== app.id)
-                            );
-                          }}
-                          aria-label={`Select ${app.company} for batch`}
-                        />
+                        {(app.status === "draft" ||
+                          app.status === "failed") && (
+                          <input
+                            type="checkbox"
+                            checked={selectedBatchIds.includes(app.id)}
+                            onChange={(e) => {
+                              setSelectedBatchIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, app.id]
+                                  : prev.filter((x) => x !== app.id)
+                              );
+                            }}
+                            aria-label={`Select ${app.company} for batch`}
+                          />
+                        )}
                       </div>
                     )}
                   </div>
@@ -1403,7 +1458,7 @@ export default function Dashboard() {
                     <th className="px-4 py-3 text-left font-semibold">Signal</th>
                     <th className="px-4 py-3 text-right font-semibold">Opens</th>
                     <th className="px-4 py-3 text-right font-semibold">Replies</th>
-                    <th className="px-3 py-3 text-right font-semibold w-10"></th>
+                    <th className="px-3 py-3 text-right font-semibold w-20">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1417,7 +1472,8 @@ export default function Dashboard() {
                         className="px-3 py-3"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {app.status === "draft" && (
+                        {(app.status === "draft" ||
+                          app.status === "failed") && (
                           <input
                             type="checkbox"
                             checked={selectedBatchIds.includes(app.id)}
@@ -1460,17 +1516,39 @@ export default function Dashboard() {
                         className="px-3 py-3 text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {app.status === "draft" && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteApplication(app.id)}
-                            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--critical)] hover:bg-[var(--surface-2)] transition-colors"
-                            title="Delete draft"
-                            aria-label={`Delete draft ${app.company}`}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {(app.status === "failed" ||
+                            app.status === "bounced") && (
+                            <button
+                              type="button"
+                              disabled={retryingId === app.id}
+                              onClick={() => handleRetryApplication(app.id)}
+                              className="p-1.5 rounded-lg text-[var(--accent)] hover:bg-[var(--surface-2)] transition-colors disabled:opacity-40"
+                              title="Resend email"
+                              aria-label={`Resend ${app.company}`}
+                            >
+                              <RefreshCw
+                                size={14}
+                                className={
+                                  retryingId === app.id ? "animate-spin" : ""
+                                }
+                              />
+                            </button>
+                          )}
+                          {(app.status === "draft" ||
+                            app.status === "failed" ||
+                            app.status === "bounced") && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteApplication(app.id)}
+                              className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--critical)] hover:bg-[var(--surface-2)] transition-colors"
+                              title="Delete"
+                              aria-label={`Delete ${app.company}`}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1501,13 +1579,53 @@ export default function Dashboard() {
                       {selectedApp.attachmentMode}
                     </p>
                   </div>
-                  <button
-                    onClick={() => setSelectedApp(null)}
-                    className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  >
-                    Close
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {(selectedApp.status === "failed" ||
+                      selectedApp.status === "bounced" ||
+                      selectedApp.status === "draft") && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={retryingId === selectedApp.id}
+                          onClick={() => handleRetryApplication(selectedApp.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            size={12}
+                            className={
+                              retryingId === selectedApp.id
+                                ? "animate-spin"
+                                : ""
+                            }
+                          />
+                          {retryingId === selectedApp.id
+                            ? "Sending..."
+                            : "Resend Email"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteApplication(selectedApp.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--critical)]/40 text-[var(--critical)] text-xs font-medium hover:bg-[var(--surface-2)]"
+                        >
+                          <Trash2 size={12} />
+                          Delete
+                        </button>
+                      </>
+                    )}
+                    <button
+                      onClick={() => setSelectedApp(null)}
+                      className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] px-2 py-1"
+                    >
+                      Close
+                    </button>
+                  </div>
                 </div>
+
+                {selectedApp.sendError && (
+                  <div className="rounded-xl border border-[var(--critical)]/30 bg-[var(--surface-2)] px-4 py-3 text-xs text-[var(--critical)]">
+                    <strong>Send Error:</strong> {selectedApp.sendError}
+                  </div>
+                )}
 
                 {openEvents.length > 0 && (
                   <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3.5">
