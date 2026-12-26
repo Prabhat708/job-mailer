@@ -14,7 +14,6 @@ import {
   Link2,
   LogOut,
   Mail,
-  MailCheck,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -878,9 +877,11 @@ export default function Dashboard() {
       <header className="sticky top-0 z-40 glass border-b border-[var(--border)]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="grid place-items-center w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shrink-0 shadow-sm">
-              <MailCheck size={16} />
-            </span>
+            <img
+              src="/logo.png"
+              alt="JobMailer AI"
+              className="w-8 h-8 rounded-xl object-cover shrink-0 shadow-sm"
+            />
             <span className="font-semibold tracking-tight truncate">
               JobMailer AI
             </span>

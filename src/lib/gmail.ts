@@ -57,6 +57,94 @@ export function getGoogleAuthUrl(
   });
 }
 
+interface GoogleApiErrorShape {
+  message?: string;
+  code?: string | number;
+  status?: number;
+  response?: {
+    status?: number;
+    data?: {
+      error?:
+        | string
+        | {
+            code?: number;
+            message?: string;
+            errors?: Array<{ reason?: string; message?: string }>;
+          };
+      error_description?: string;
+    };
+  };
+}
+
+export function formatGmailError(err: unknown): Error {
+  const e = err as GoogleApiErrorShape | undefined;
+  const data = e?.response?.data;
+  const status = e?.response?.status ?? e?.status;
+  const oauthError = typeof data?.error === "string" ? data.error : undefined;
+  const apiError =
+    data?.error && typeof data.error === "object" ? data.error : undefined;
+  const reason = apiError?.errors?.[0]?.reason;
+  const detail =
+    data?.error_description ||
+    apiError?.message ||
+    apiError?.errors?.[0]?.message ||
+    e?.message ||
+    "Unknown Gmail error";
+
+  const combined = `${oauthError || ""} ${reason || ""} ${detail}`.toLowerCase();
+
+  if (combined.includes("invalid_grant")) {
+    return new Error(
+      "Gmail authorization expired or was revoked (invalid_grant). Please reconnect your Gmail account in Settings."
+    );
+  }
+  if (
+    oauthError === "invalid_client" ||
+    oauthError === "unauthorized_client"
+  ) {
+    return new Error(
+      `Google OAuth client configuration error (${oauthError}). Check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.`
+    );
+  }
+  if (
+    reason === "insufficientPermissions" ||
+    combined.includes("insufficient permission") ||
+    combined.includes("access_token_scope_insufficient")
+  ) {
+    return new Error(
+      "Missing required Gmail permissions. Please reconnect your Gmail account in Settings and grant all requested permissions."
+    );
+  }
+  if (status === 401 || reason === "authError" || combined.includes("invalid credentials")) {
+    return new Error(
+      "Gmail authentication failed. Please reconnect your Gmail account in Settings."
+    );
+  }
+  if (reason === "dailyLimitExceeded" || combined.includes("daily limit")) {
+    return new Error("Gmail daily sending limit reached. Please try again tomorrow.");
+  }
+  if (
+    status === 429 ||
+    reason === "rateLimitExceeded" ||
+    reason === "userRateLimitExceeded" ||
+    combined.includes("rate limit") ||
+    combined.includes("quota exceeded")
+  ) {
+    return new Error("Gmail rate limit reached. Please wait a moment and try again.");
+  }
+  if (status === 400 || reason === "invalidArgument" || reason === "failedPrecondition") {
+    return new Error(`Gmail rejected the request: ${detail}`);
+  }
+  if (
+    typeof e?.code === "string" &&
+    ["ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN"].includes(e.code)
+  ) {
+    return new Error(`Network error contacting Gmail (${e.code}). Please try again.`);
+  }
+
+  return new Error(status ? `Gmail error (${status}): ${detail}` : detail);
+}
+
 export async function getAuthenticatedGmail(userId: number): Promise<{
   gmail: gmail_v1.Gmail;
   userEmail: string;
@@ -80,8 +168,12 @@ export async function getAuthenticatedGmail(userId: number): Promise<{
   const gmail = google.gmail({ version: "v1", auth: oauth2Client });
   let userEmail = settings.gmailEmail || "";
   if (!userEmail) {
-    const profile = await gmail.users.getProfile({ userId: "me" });
-    userEmail = profile.data.emailAddress || "";
+    try {
+      const profile = await gmail.users.getProfile({ userId: "me" });
+      userEmail = profile.data.emailAddress || "";
+    } catch (err) {
+      throw formatGmailError(err);
+    }
   }
 
   return {
@@ -206,18 +298,22 @@ export async function sendGmailMessage(params: {
     rawMessage = [...headers, altPart].join("\r\n");
   }
 
-  const res = await gmail.users.messages.send({
-    userId: "me",
-    requestBody: {
-      raw: encodeBase64Url(rawMessage),
-      threadId: params.threadId,
-    },
-  });
+  try {
+    const res = await gmail.users.messages.send({
+      userId: "me",
+      requestBody: {
+        raw: encodeBase64Url(rawMessage),
+        threadId: params.threadId,
+      },
+    });
 
-  return {
-    id: res.data.id || "",
-    threadId: res.data.threadId || params.threadId || "",
-  };
+    return {
+      id: res.data.id || "",
+      threadId: res.data.threadId || params.threadId || "",
+    };
+  } catch (err) {
+    throw formatGmailError(err);
+  }
 }
 
 function decodeBodyData(data?: string | null): string {
@@ -272,16 +368,20 @@ export async function listRecentIncomingThreadIds(
   days = 30
 ): Promise<Set<string>> {
   const { gmail } = await getAuthenticatedGmail(userId);
-  const res = await gmail.users.messages.list({
-    userId: "me",
-    q: `-from:me newer_than:${days}d`,
-    maxResults: 200,
-  });
-  const ids = new Set<string>();
-  for (const m of res.data.messages || []) {
-    if (m.threadId) ids.add(m.threadId);
+  try {
+    const res = await gmail.users.messages.list({
+      userId: "me",
+      q: `-from:me newer_than:${days}d`,
+      maxResults: 200,
+    });
+    const ids = new Set<string>();
+    for (const m of res.data.messages || []) {
+      if (m.threadId) ids.add(m.threadId);
+    }
+    return ids;
+  } catch (err) {
+    throw formatGmailError(err);
   }
-  return ids;
 }
 
 export async function fetchThreadMessages(
@@ -289,13 +389,17 @@ export async function fetchThreadMessages(
   threadId: string
 ): Promise<ParsedGmailMessage[]> {
   const { gmail, userEmail } = await getAuthenticatedGmail(userId);
-  const thread = await gmail.users.threads.get({
-    userId: "me",
-    id: threadId,
-    format: "full",
-  });
-
-  const messages = thread.data.messages || [];
+  let messages: gmail_v1.Schema$Message[];
+  try {
+    const thread = await gmail.users.threads.get({
+      userId: "me",
+      id: threadId,
+      format: "full",
+    });
+    messages = thread.data.messages || [];
+  } catch (err) {
+    throw formatGmailError(err);
+  }
   return messages.map((msg) => {
     const hdrs = msg.payload?.headers || [];
     const getHeader = (name: string) =>
