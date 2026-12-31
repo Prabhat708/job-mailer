@@ -9,6 +9,7 @@ import {
   FileText,
   Flame,
   Layers,
+  MailCheck,
   MailX,
   MessageSquare,
   ShieldCheck,
@@ -89,11 +90,9 @@ export default function LandingView({
             href="/"
             className="flex items-center gap-2.5 font-semibold tracking-tight"
           >
-            <img
-              src="/logo.png"
-              alt="JobMailer AI"
-              className="w-8 h-8 rounded-xl object-cover shrink-0 shadow-sm"
-            />
+            <span className="grid place-items-center w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm">
+              <MailCheck size={16} />
+            </span>
             <span>JobMailer AI</span>
           </Link>
 
@@ -304,6 +303,12 @@ export default function LandingView({
             </Link>
             <Link href="/pricing" className="hover:text-[var(--text-primary)]">
               Pricing
+            </Link>
+            <Link href="/privacy" className="hover:text-[var(--text-primary)]">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-[var(--text-primary)]">
+              Terms
             </Link>
             <Link href="/admin" className="hover:text-[var(--text-primary)]">
               Admin
